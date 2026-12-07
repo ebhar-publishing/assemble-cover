@@ -191,6 +191,18 @@
   .p-btn:active{background:#c9a86e}
   .p-expiry{margin:0;font-size:10.5px;font-weight:300;color:rgba(236,228,213,.34)}
 
+  /* نهاية المحاولة: فوز أو خسارة */
+  .p-retry{
+    display:none;border:0;cursor:pointer;
+    font-family:var(--sans);
+    background:transparent;color:var(--gold);
+    box-shadow:inset 0 0 0 1px rgba(215,185,130,.45);
+  }
+  #prize.lose .p-line,#prize.lose .p-code,#prize.lose #pBtn,#prize.lose .p-expiry{display:none}
+  #prize.lose .p-retry{display:inline-block}
+  #prize.lose .congrats{color:rgba(236,228,213,.94)}
+  #prize.win .p-retry{display:none}
+
   @media (max-height: 660px){
     .duo{display:none}
     .congrats{font-size:14px;margin-bottom:8px}
@@ -226,7 +238,7 @@
 
 <p id="hint">اسحب كل قطعة لمكانها</p>
 
-<button id="escape" type="button">شوف الغلاف</button>
+<button id="escape" type="button">شوف نتيجتك</button>
 
 <section id="prize" aria-hidden="true">
   <div class="duo">
@@ -237,6 +249,7 @@
   <p class="p-line" id="pLine"></p>
   <div class="p-code"><span class="lbl">رمز الجائزة</span><strong id="pCode"></strong></div>
   <div><a class="p-btn" id="pBtn" href="#" target="_blank" rel="noopener">اطلب نسختك على واتساب</a></div>
+  <button class="p-btn p-retry" id="retry" type="button">جرّب تاني</button>
   <p class="p-expiry" id="pExpiry"></p>
 </section>
 
@@ -715,9 +728,6 @@ const CONFIG = {
       var g = c.getContext("2d");
       g.fillStyle = "#08080a";
       g.fillRect(0, 0, w, h);
-      g.globalAlpha = 0.22;
-      g.drawImage(img, 0, 0, w, h);
-      g.globalAlpha = 1;
       var k = w / cw;
       pieces.forEach(function (p) {
         var b = p.bbox;
@@ -739,16 +749,10 @@ const CONFIG = {
 
   var achievedPct = 0, myCover = "";
 
-  function complete(forced) {
+  function complete() {
     if (phase !== "play") return;
     achievedPct = Math.round(computePercent() * 100);
-    if (forced) {
-      /* من استخدم «شوف الغلاف» يُكمَل له التركيب، فلا نعرض له نسبة صفر */
-      achievedPct = Math.max(achievedPct, Math.round(TARGET * 100));
-      myCover = "";
-    } else {
-      myCover = snapshot();
-    }
+    myCover = snapshot();
     phase = "resolve";
     hideHint();
     escEl.classList.remove("show");
@@ -771,7 +775,7 @@ const CONFIG = {
     updateMeter(true);
     var total = 70 + k * 80 + 480;
     setTimeout(resolve, total);
-    setTimeout(showPrize, total + GROW_MS + BEAT_MS);
+    setTimeout(function () { showResult(true); }, total + GROW_MS + BEAT_MS);
   }
 
   function resolve() {
@@ -790,13 +794,16 @@ const CONFIG = {
     pieces.forEach(function (p) { p.el.classList.add("gone"); });
   }
 
-  function showPrize() {
+  function showResult(win) {
     if (phase === "prize") return;
     phase = "prize";
     document.getElementById("mine").src = myCover || CONFIG.coverImage;
     document.getElementById("real").src = CONFIG.coverImage;
-    document.getElementById("congrats").textContent =
-      "مبروك، كسبت نسبة تطابق " + arNum(achievedPct) + "٪";
+    document.getElementById("congrats").textContent = win
+      ? "مبروك، كسبت نسبة تطابق " + arNum(achievedPct) + "٪"
+      : "خسرت — نسبة تطابقك " + arNum(achievedPct) + "٪";
+    prizeEl.classList.toggle("win", !!win);
+    prizeEl.classList.toggle("lose", !win);
 
     /* الغلاف الكبير ينسحب، وتبقى المقارنة: تركيبك مقابل الأصل */
     board.style.opacity = 0;
@@ -804,6 +811,46 @@ const CONFIG = {
 
     prizeEl.classList.add("on");
     prizeEl.setAttribute("aria-hidden", "false");
+  }
+
+  /* «شوف نتيجتك»: ينهي المحاولة كما هي، ولا يركّب شيئًا بدل الزائر */
+  function endAttempt() {
+    if (phase !== "play") return;
+    achievedPct = Math.round(computePercent() * 100);
+    myCover = snapshot();
+    if (achievedPct >= Math.round(TARGET * 100)) { complete(); return; }
+    phase = "result";
+    hideHint();
+    escEl.classList.remove("show");
+    meterEl.style.opacity = 0;
+    frame.style.opacity = 0;
+    showResult(false);
+  }
+
+  /* «جرّب تاني»: يبدأ من جديد بالقطع مبعثرة */
+  function restart() {
+    phase = "play";
+    achievedPct = 0;
+    myCover = "";
+    drag = null;
+    prizeEl.classList.remove("on", "win", "lose");
+    prizeEl.setAttribute("aria-hidden", "true");
+
+    board.style.transition = "none";
+    board.style.opacity = 1;
+    boardRect(cx, cy, cw, ch);
+    clean.style.opacity = 0;
+    ghost.style.opacity = "";
+    frame.style.opacity = 1;
+    glowEl.classList.remove("on");
+    meterEl.style.opacity = 1;
+
+    pieces = [];
+    buildPieces();
+    scatter();
+    shownPct = -1;
+    updateMeter(true);
+    escEl.classList.add("show");
   }
 
   /* --------------------------------------------------------------- الصوت */
@@ -842,11 +889,16 @@ const CONFIG = {
   /* --------------------------------------------------------- المخرج الاحتياطي */
   setTimeout(function () {
     if (phase === "play") escEl.classList.add("show");
-  }, ESCAPE_MS);
+  }, 2500);
 
   escEl.addEventListener("click", function (e) {
     e.preventDefault();
-    complete(true);
+    endAttempt();
+  });
+
+  document.getElementById("retry").addEventListener("click", function (e) {
+    e.preventDefault();
+    restart();
   });
 
   /* ------------------------------------------------------------- نصوص اللوحة */
